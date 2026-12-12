@@ -15,6 +15,7 @@ from borgboi.core.models import DiffOptions, RetentionPolicy
 from borgboi.core.orchestrator import Orchestrator
 from borgboi.core.output import CollectingOutputHandler
 from borgboi.lib.colors import COLOR_HEX
+from borgboi.lib.passphrase import save_passphrase_to_file
 from borgboi.models import BorgBoiRepo
 
 
@@ -955,11 +956,100 @@ def test_delete_repo_cleans_up_local_state_when_s3_delete_fails(
 
     monkeypatch.setattr(orchestrator, "delete_from_s3", raise_s3_delete_error)
 
+    passphrase_path = save_passphrase_to_file(repo.name, "secret")
+
     with pytest.raises(RuntimeError, match="s3 delete failed"):
         orchestrator.delete_repo(name=repo.name, delete_from_s3=True)
 
     storage.delete.assert_called_once_with(repo.name)
     assert excludes_path.exists() is False
+    assert passphrase_path.exists() is True
+
+
+def _build_delete_orchestrator(
+    monkeypatch: pytest.MonkeyPatch,
+    output_handler: CollectingOutputHandler,
+    repo: BorgBoiRepo,
+    *,
+    offline: bool,
+    s3_client: Any = None,
+) -> Orchestrator:
+    storage = Mock()
+    storage.get_by_name_or_path.return_value = repo
+    borg_client = Mock()
+    borg_client.delete.return_value = iter(["deleted line"])
+    monkeypatch.setattr("borgboi.core.orchestrator.resolve_passphrase", lambda **_: "resolved-passphrase")
+    return Orchestrator(
+        config=Config(offline=offline),
+        borg_client=cast(Any, borg_client),
+        storage=cast(Any, storage),
+        s3_client=s3_client,
+        output_handler=output_handler,
+    )
+
+
+def test_delete_repo_removes_passphrase_file_in_offline_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    output_handler: CollectingOutputHandler,
+) -> None:
+    repo = _build_repo()
+    passphrase_path = save_passphrase_to_file(repo.name, "secret")
+    orchestrator = _build_delete_orchestrator(monkeypatch, output_handler, repo, offline=True)
+
+    orchestrator.delete_repo(name=repo.name)
+
+    assert passphrase_path.exists() is False
+    assert any(message == f"Deleted passphrase file for {repo.name}" for _, message, _ in output_handler.log_messages)
+
+
+def test_delete_repo_removes_passphrase_file_after_s3_delete(
+    monkeypatch: pytest.MonkeyPatch,
+    output_handler: CollectingOutputHandler,
+) -> None:
+    repo = _build_repo()
+    passphrase_path = save_passphrase_to_file(repo.name, "secret")
+    orchestrator = _build_delete_orchestrator(
+        monkeypatch, output_handler, repo, offline=False, s3_client=cast(Any, Mock())
+    )
+    delete_from_s3 = Mock()
+    monkeypatch.setattr(orchestrator, "delete_from_s3", delete_from_s3)
+
+    orchestrator.delete_repo(name=repo.name, delete_from_s3=True)
+
+    delete_from_s3.assert_called_once_with(repo, dry_run=False)
+    assert passphrase_path.exists() is False
+
+
+def test_delete_repo_keeps_passphrase_file_when_s3_copy_remains(
+    monkeypatch: pytest.MonkeyPatch,
+    output_handler: CollectingOutputHandler,
+) -> None:
+    repo = _build_repo()
+    passphrase_path = save_passphrase_to_file(repo.name, "secret")
+    orchestrator = _build_delete_orchestrator(
+        monkeypatch, output_handler, repo, offline=False, s3_client=cast(Any, Mock())
+    )
+
+    orchestrator.delete_repo(name=repo.name)
+
+    assert passphrase_path.exists() is True
+    assert any(
+        level == "warning" and message.startswith(f"Kept passphrase file {passphrase_path}")
+        for level, message, _ in output_handler.log_messages
+    )
+
+
+def test_delete_repo_dry_run_keeps_passphrase_file(
+    monkeypatch: pytest.MonkeyPatch,
+    output_handler: CollectingOutputHandler,
+) -> None:
+    repo = _build_repo()
+    passphrase_path = save_passphrase_to_file(repo.name, "secret")
+    orchestrator = _build_delete_orchestrator(monkeypatch, output_handler, repo, offline=True)
+
+    orchestrator.delete_repo(name=repo.name, dry_run=True)
+
+    assert passphrase_path.exists() is True
 
 
 def test_sync_to_s3_renders_with_expected_rich_style() -> None:

@@ -157,9 +157,18 @@ class DynamoDBStorage(RepositoryStorage):
         """Delete a repository by name."""
         logger.debug("Deleting repository from DynamoDB", repo_name=name)
         try:
-            # First get the repo to obtain path and hostname
-            repo = self.get(name)
-            self._table.delete_item(Key={"repo_path": repo.path, "hostname": repo.hostname})
+            # Read only the table key. self.get() would run `borg info` on a local repo,
+            # which fails once Borg has already deleted the repository directory.
+            response = self._table.query(
+                IndexName="name_gsi",
+                KeyConditionExpression=Key("repo_name").eq(name),
+                Limit=1,
+            )
+            items = response.get("Items", [])
+            if not items:
+                raise RepositoryNotFoundError(f"Repository '{name}' not found", name=name)
+            item = items[0]
+            self._table.delete_item(Key={"repo_path": item["repo_path"], "hostname": item["hostname"]})
             logger.debug("Repository deleted from DynamoDB", repo_name=name)
         except RepositoryNotFoundError:
             raise

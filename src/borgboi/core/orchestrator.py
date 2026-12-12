@@ -31,7 +31,9 @@ from borgboi.core.output import BaseOutputHandler, DefaultOutputHandler, render_
 from borgboi.core.telemetry import get_tracer, set_span_attributes
 from borgboi.core.validator import Validator
 from borgboi.lib.passphrase import (
+    delete_passphrase_file,
     generate_secure_passphrase,
+    get_passphrase_file_path,
     migrate_repo_passphrase,
     resolve_passphrase,
     save_passphrase_to_file,
@@ -394,6 +396,7 @@ class Orchestrator:
                 self.delete_from_s3(repo, dry_run=dry_run)
 
             if not dry_run:
+                self._delete_passphrase_file(repo.name, s3_copy_deleted=delete_from_s3 and self.s3 is not None)
                 logger.info("Repository deleted successfully", repo_name=repo.name, repo_path=repo.path)
                 self.output.on_log("info", f"Deleted repository {repo.name}")
 
@@ -1567,6 +1570,35 @@ class Orchestrator:
             excludes_path.unlink()
             logger.info("Deleted excludes file", repo_name=repo_name, excludes_path=str(excludes_path))
             self.output.on_log("info", f"Deleted excludes file for {repo_name}")
+
+    def _delete_passphrase_file(self, repo_name: str, *, s3_copy_deleted: bool) -> None:
+        """Delete a deleted repository's passphrase file.
+
+        In cloud mode the file is kept unless the S3 copy was deleted too,
+        because restoring that copy still needs the passphrase.
+
+        Args:
+            repo_name: Repository name
+            s3_copy_deleted: Whether the repository's S3 copy was deleted
+        """
+        if not self.config.offline and not s3_copy_deleted:
+            passphrase_path = get_passphrase_file_path(repo_name)
+            if passphrase_path.exists():
+                logger.info(
+                    "Keeping passphrase file because the S3 copy was not deleted",
+                    repo_name=repo_name,
+                    passphrase_file=str(passphrase_path),
+                )
+                self.output.on_log(
+                    "warning",
+                    f"Kept passphrase file {passphrase_path}: the S3 copy of {repo_name} still needs it to restore",
+                )
+            return
+
+        deleted_path = delete_passphrase_file(repo_name)
+        if deleted_path is not None:
+            logger.info("Deleted passphrase file", repo_name=repo_name, passphrase_file=str(deleted_path))
+            self.output.on_log("info", f"Deleted passphrase file for {repo_name}")
 
     def _auto_migrate_passphrase(self, repo: BorgBoiRepo) -> BorgBoiRepo:
         """Auto-migrate passphrase to file storage if needed.
