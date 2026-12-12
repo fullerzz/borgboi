@@ -1043,6 +1043,24 @@ def test_delete_repo_reports_passphrase_delete_failure_as_warning(
     assert any(message == f"Deleted repository {repo.name}" for _, message, _ in output_handler.log_messages)
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_delete_repo_rejects_s3_delete_without_s3_client(
+    monkeypatch: pytest.MonkeyPatch,
+    output_handler: CollectingOutputHandler,
+    dry_run: bool,
+) -> None:
+    repo = _build_repo()
+    passphrase_path = save_passphrase_to_file(repo.name, "secret")
+    orchestrator = _build_delete_orchestrator(monkeypatch, output_handler, repo, offline=True)
+
+    with pytest.raises(ValidationError, match="Cannot delete from S3"):
+        orchestrator.delete_repo(name=repo.name, dry_run=dry_run, delete_from_s3=True, delete_passphrase=True)
+
+    cast(Any, orchestrator.borg).delete.assert_not_called()
+    cast(Any, orchestrator.storage).delete_record.assert_not_called()
+    assert passphrase_path.exists() is True
+
+
 def test_delete_repo_dry_run_keeps_passphrase_file(
     monkeypatch: pytest.MonkeyPatch,
     output_handler: CollectingOutputHandler,

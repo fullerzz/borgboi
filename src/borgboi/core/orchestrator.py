@@ -386,6 +386,15 @@ class Orchestrator:
                 logger.error("Cannot delete remote repository", repo_name=repo.name, hostname=repo.hostname)
                 raise ValidationError("Repository must be local to delete", field="repository")
 
+            if delete_from_s3 and self.s3 is None:
+                # Fail before deleting anything: otherwise the S3 copy would be left behind,
+                # possibly without the passphrase file that is needed to open it.
+                logger.error("Cannot delete from S3 without an S3 client", repo_name=repo.name)
+                raise ValidationError(
+                    "Cannot delete from S3: S3 is not available (offline mode or no S3 client configured)",
+                    field="delete_from_s3",
+                )
+
             resolved_passphrase = self.resolve_passphrase(repo, passphrase)
             logger.debug("Executing Borg delete", repo_name=repo.name, repo_path=repo.path, dry_run=dry_run)
             for line in self.borg.delete(repo.path, dry_run=dry_run, passphrase=resolved_passphrase):
