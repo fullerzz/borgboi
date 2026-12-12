@@ -1,3 +1,28 @@
+## v1.29.8 (2026-12-12)
+
+### 🐛 Bug Fixes
+
+- **repo-delete**: Finish cloud cleanup and remove passphrase file ([#293](https://github.com/fullerzz/borgboi/issues/293)) ([64bcf64](https://github.com/fullerzz/borgboi/commit/64bcf648fa3f007a8f1247fc58df4895c4b6283f))
+
+
+
+### ⚙️ Miscellaneous Tasks
+
+- **deps**: Update python docker tag to v3.15 ([#279](https://github.com/fullerzz/borgboi/issues/279)) ([56d1fcd](https://github.com/fullerzz/borgboi/commit/56d1fcd00f8f8a331e17540cea0e8cffb7757db3))
+
+- **deps**: Update terraform aws to v6.72.0 ([#277](https://github.com/fullerzz/borgboi/issues/277)) ([5d4caa6](https://github.com/fullerzz/borgboi/commit/5d4caa6c5b62a9a6684462b66c11653d1c41a11a))
+
+- **deps**: Update tflint plugin terraform-linters/tflint-ruleset-aws to v0.50.0 ([#272](https://github.com/fullerzz/borgboi/issues/272)) ([40e2550](https://github.com/fullerzz/borgboi/commit/40e2550cd2d3cce6901de3debfb974381c879de5))
+
+
+
+### 🎡 Continuous Integration
+
+- **ci-deps**: Update actions/checkout action to v7 ([#281](https://github.com/fullerzz/borgboi/issues/281)) ([8ec3fce](https://github.com/fullerzz/borgboi/commit/8ec3fcecff3dea26bb38ba3345da174f8073a1d0))
+
+- **ci-deps**: Update ci dependencies ([#276](https://github.com/fullerzz/borgboi/issues/276)) ([9882a25](https://github.com/fullerzz/borgboi/commit/9882a25c1eb8abeee2df2fe5a4bacf9b297566d1))
+
+
 ## v1.29.7 (2026-11-09)
 
 ### 🐛 Bug Fixes
