@@ -139,6 +139,19 @@ def test_delete_local_repo_does_not_read_borg_metadata(
     assert storage.exists(repo.name) is False
 
 
+def test_delete_record_deletes_only_the_resolved_repo_when_names_collide(storage: DynamoDBStorage) -> None:
+    kept = _make_repo(name="shared", path="/repos/a", hostname="host-a")
+    deleted = _make_repo(name="shared", path="/repos/b", hostname="host-b")
+    storage.save(kept)
+    storage.save(deleted)
+
+    storage.delete_record(deleted)
+
+    assert storage.get_by_path(kept.path, hostname=kept.hostname).name == "shared"
+    with pytest.raises(RepositoryNotFoundError):
+        storage.get_by_path(deleted.path, hostname=deleted.hostname)
+
+
 def test_delete_raises_not_found_for_missing_repo(storage: DynamoDBStorage) -> None:
     with pytest.raises(RepositoryNotFoundError, match="not found"):
         storage.delete("missing")

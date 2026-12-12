@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb.service_resource import DynamoDBServiceResource, Table
+    from mypy_boto3_dynamodb.type_defs import TableAttributeValueTypeDef
 
 # Import the existing conversion helpers
 from borgboi.clients.dynamodb import (
@@ -60,6 +61,16 @@ class DynamoDBStorage(RepositoryStorage):
         """Get the DynamoDB table resource."""
         return self._dynamodb.Table(self.table_name)
 
+    def _query_item_by_name(self, name: str) -> dict[str, TableAttributeValueTypeDef] | None:
+        """Return the raw table item for a repository name, or None if there is none."""
+        response = self._table.query(
+            IndexName="name_gsi",
+            KeyConditionExpression=Key("repo_name").eq(name),
+            Limit=1,
+        )
+        items = response.get("Items", [])
+        return items[0] if items else None
+
     # RepositoryStorage implementation
 
     @override
@@ -67,16 +78,11 @@ class DynamoDBStorage(RepositoryStorage):
         """Retrieve a repository by name."""
         logger.debug("Getting repository from DynamoDB", repo_name=name)
         try:
-            response = self._table.query(
-                IndexName="name_gsi",
-                KeyConditionExpression=Key("repo_name").eq(name),
-                Limit=1,
-            )
-            items = response.get("Items", [])
-            if not items:
+            item = self._query_item_by_name(name)
+            if item is None:
                 raise RepositoryNotFoundError(f"Repository '{name}' not found", name=name)
 
-            table_item = BorgBoiRepoTableItem.model_validate(items[0])
+            table_item = BorgBoiRepoTableItem.model_validate(item)
             return _convert_table_item_to_repo(table_item)
         except RepositoryNotFoundError:
             raise
@@ -159,15 +165,9 @@ class DynamoDBStorage(RepositoryStorage):
         try:
             # Read only the table key. self.get() would run `borg info` on a local repo,
             # which fails once Borg has already deleted the repository directory.
-            response = self._table.query(
-                IndexName="name_gsi",
-                KeyConditionExpression=Key("repo_name").eq(name),
-                Limit=1,
-            )
-            items = response.get("Items", [])
-            if not items:
+            item = self._query_item_by_name(name)
+            if item is None:
                 raise RepositoryNotFoundError(f"Repository '{name}' not found", name=name)
-            item = items[0]
             self._table.delete_item(Key={"repo_path": item["repo_path"], "hostname": item["hostname"]})
             logger.debug("Repository deleted from DynamoDB", repo_name=name)
         except RepositoryNotFoundError:
@@ -176,15 +176,15 @@ class DynamoDBStorage(RepositoryStorage):
             raise StorageError(f"Failed to delete repository {name}: {e}", operation="delete", cause=e) from e
 
     @override
+    def delete_record(self, repo: BorgBoiRepo) -> None:
+        """Delete the record keyed by the repository's path and hostname."""
+        self.delete_by_path(repo.path, hostname=repo.hostname)
+
+    @override
     def exists(self, name: str) -> bool:
         """Check if a repository exists."""
         try:
-            response = self._table.query(
-                IndexName="name_gsi",
-                KeyConditionExpression=Key("repo_name").eq(name),
-                Limit=1,
-            )
-            exists_result = len(response.get("Items", [])) > 0
+            exists_result = self._query_item_by_name(name) is not None
             logger.debug("Checking repository existence in DynamoDB", repo_name=name, exists=exists_result)
             return exists_result
         except Exception:

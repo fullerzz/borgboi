@@ -343,6 +343,7 @@ class Orchestrator:
         dry_run: bool = False,
         delete_from_s3: bool = False,
         passphrase: str | None = None,
+        delete_passphrase: bool = False,
     ) -> None:
         """Delete a repository.
 
@@ -352,6 +353,9 @@ class Orchestrator:
             dry_run: If True, only simulate deletion
             delete_from_s3: If True, also delete from S3
             passphrase: Optional passphrase override
+            delete_passphrase: If True, also delete the repository's passphrase file.
+                BorgBoi cannot tell whether another copy of the repository (an S3 copy
+                or an rsync copy) still needs it, so it is kept unless requested.
 
         Raises:
             RepositoryNotFoundError: If repository not found
@@ -366,6 +370,7 @@ class Orchestrator:
                     "borgboi.repo.path": repo.path,
                     "borgboi.delete.dry_run": dry_run,
                     "borgboi.delete.from_s3": delete_from_s3,
+                    "borgboi.delete.passphrase": delete_passphrase,
                 },
             )
             logger.info(
@@ -374,6 +379,7 @@ class Orchestrator:
                 repo_path=repo.path,
                 dry_run=dry_run,
                 delete_from_s3=delete_from_s3,
+                delete_passphrase=delete_passphrase,
             )
 
             if not self._is_local(repo):
@@ -387,7 +393,7 @@ class Orchestrator:
 
             if not dry_run:
                 logger.debug("Deleting repository from storage", repo_name=repo.name)
-                self.storage.delete(repo.name)
+                self.storage.delete_record(repo)
                 self._delete_excludes_file(repo.name)
             else:
                 logger.debug("Dry run mode: skipping storage deletion", repo_name=repo.name)
@@ -396,7 +402,7 @@ class Orchestrator:
                 self.delete_from_s3(repo, dry_run=dry_run)
 
             if not dry_run:
-                self._delete_passphrase_file(repo.name, s3_copy_deleted=delete_from_s3 and self.s3 is not None)
+                self._handle_passphrase_file(repo.name, delete=delete_passphrase)
                 logger.info("Repository deleted successfully", repo_name=repo.name, repo_path=repo.path)
                 self.output.on_log("info", f"Deleted repository {repo.name}")
 
@@ -1571,31 +1577,38 @@ class Orchestrator:
             logger.info("Deleted excludes file", repo_name=repo_name, excludes_path=str(excludes_path))
             self.output.on_log("info", f"Deleted excludes file for {repo_name}")
 
-    def _delete_passphrase_file(self, repo_name: str, *, s3_copy_deleted: bool) -> None:
-        """Delete a deleted repository's passphrase file.
+    def _handle_passphrase_file(self, repo_name: str, *, delete: bool) -> None:
+        """Delete a deleted repository's passphrase file, or report that it was kept.
 
-        In cloud mode the file is kept unless the S3 copy was deleted too,
-        because restoring that copy still needs the passphrase.
+        A failure to delete the file is reported as a warning: by this point the
+        repository itself is already gone, so the delete as a whole succeeded.
 
         Args:
             repo_name: Repository name
-            s3_copy_deleted: Whether the repository's S3 copy was deleted
+            delete: Whether the caller asked to delete the passphrase file
         """
-        if not self.config.offline and not s3_copy_deleted:
-            passphrase_path = get_passphrase_file_path(repo_name)
+        passphrase_path = get_passphrase_file_path(repo_name)
+        if not delete:
             if passphrase_path.exists():
-                logger.info(
-                    "Keeping passphrase file because the S3 copy was not deleted",
-                    repo_name=repo_name,
-                    passphrase_file=str(passphrase_path),
-                )
+                logger.info("Kept passphrase file", repo_name=repo_name, passphrase_file=str(passphrase_path))
                 self.output.on_log(
-                    "warning",
-                    f"Kept passphrase file {passphrase_path}: the S3 copy of {repo_name} still needs it to restore",
+                    "info",
+                    f"Kept passphrase file {passphrase_path}: delete it once no copy of {repo_name} needs it",
                 )
             return
 
-        deleted_path = delete_passphrase_file(repo_name)
+        try:
+            deleted_path = delete_passphrase_file(repo_name)
+        except OSError as error:
+            logger.warning(
+                "Failed to delete passphrase file",
+                repo_name=repo_name,
+                passphrase_file=str(passphrase_path),
+                error=str(error),
+            )
+            self.output.on_log("warning", f"Failed to delete passphrase file {passphrase_path}: {error}")
+            return
+
         if deleted_path is not None:
             logger.info("Deleted passphrase file", repo_name=repo_name, passphrase_file=str(deleted_path))
             self.output.on_log("info", f"Deleted passphrase file for {repo_name}")

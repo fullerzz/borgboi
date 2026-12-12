@@ -870,7 +870,7 @@ def test_delete_repo_removes_storage_and_excludes_file(
 
     orchestrator.delete_repo(name=repo.name)
 
-    storage.delete.assert_called_once_with(repo.name)
+    storage.delete_record.assert_called_once_with(repo)
     assert excludes_path.exists() is False
     assert output_handler.stderr_lines == ["deleted line"]
     assert any(message == f"Deleted repository {repo.name}" for _, message, _ in output_handler.log_messages)
@@ -897,7 +897,7 @@ def test_delete_repo_dry_run_skips_storage_delete(
 
     orchestrator.delete_repo(name=repo.name, dry_run=True)
 
-    storage.delete.assert_not_called()
+    storage.delete_record.assert_not_called()
 
 
 def test_delete_repo_can_simulate_s3_delete_during_dry_run(
@@ -925,7 +925,7 @@ def test_delete_repo_can_simulate_s3_delete_during_dry_run(
     orchestrator.delete_repo(name=repo.name, dry_run=True, delete_from_s3=True)
 
     delete_from_s3.assert_called_once_with(repo, dry_run=True)
-    storage.delete.assert_not_called()
+    storage.delete_record.assert_not_called()
 
 
 def test_delete_repo_cleans_up_local_state_when_s3_delete_fails(
@@ -959,9 +959,9 @@ def test_delete_repo_cleans_up_local_state_when_s3_delete_fails(
     passphrase_path = save_passphrase_to_file(repo.name, "secret")
 
     with pytest.raises(RuntimeError, match="s3 delete failed"):
-        orchestrator.delete_repo(name=repo.name, delete_from_s3=True)
+        orchestrator.delete_repo(name=repo.name, delete_from_s3=True, delete_passphrase=True)
 
-    storage.delete.assert_called_once_with(repo.name)
+    storage.delete_record.assert_called_once_with(repo)
     assert excludes_path.exists() is False
     assert passphrase_path.exists() is True
 
@@ -988,7 +988,7 @@ def _build_delete_orchestrator(
     )
 
 
-def test_delete_repo_removes_passphrase_file_in_offline_mode(
+def test_delete_repo_keeps_passphrase_file_by_default(
     monkeypatch: pytest.MonkeyPatch,
     output_handler: CollectingOutputHandler,
 ) -> None:
@@ -998,45 +998,49 @@ def test_delete_repo_removes_passphrase_file_in_offline_mode(
 
     orchestrator.delete_repo(name=repo.name)
 
+    assert passphrase_path.exists() is True
+    assert any(
+        level == "info" and message.startswith(f"Kept passphrase file {passphrase_path}")
+        for level, message, _ in output_handler.log_messages
+    )
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_delete_repo_deletes_passphrase_file_when_requested(
+    monkeypatch: pytest.MonkeyPatch,
+    output_handler: CollectingOutputHandler,
+    offline: bool,
+) -> None:
+    repo = _build_repo()
+    passphrase_path = save_passphrase_to_file(repo.name, "secret")
+    s3_client = None if offline else cast(Any, Mock())
+    orchestrator = _build_delete_orchestrator(monkeypatch, output_handler, repo, offline=offline, s3_client=s3_client)
+
+    orchestrator.delete_repo(name=repo.name, delete_passphrase=True)
+
     assert passphrase_path.exists() is False
     assert any(message == f"Deleted passphrase file for {repo.name}" for _, message, _ in output_handler.log_messages)
 
 
-def test_delete_repo_removes_passphrase_file_after_s3_delete(
+def test_delete_repo_reports_passphrase_delete_failure_as_warning(
     monkeypatch: pytest.MonkeyPatch,
     output_handler: CollectingOutputHandler,
 ) -> None:
     repo = _build_repo()
-    passphrase_path = save_passphrase_to_file(repo.name, "secret")
-    orchestrator = _build_delete_orchestrator(
-        monkeypatch, output_handler, repo, offline=False, s3_client=cast(Any, Mock())
-    )
-    delete_from_s3 = Mock()
-    monkeypatch.setattr(orchestrator, "delete_from_s3", delete_from_s3)
+    orchestrator = _build_delete_orchestrator(monkeypatch, output_handler, repo, offline=True)
 
-    orchestrator.delete_repo(name=repo.name, delete_from_s3=True)
+    def fail_delete(repo_name: str) -> None:
+        raise PermissionError("read-only file system")
 
-    delete_from_s3.assert_called_once_with(repo, dry_run=False)
-    assert passphrase_path.exists() is False
+    monkeypatch.setattr("borgboi.core.orchestrator.delete_passphrase_file", fail_delete)
 
+    orchestrator.delete_repo(name=repo.name, delete_passphrase=True)
 
-def test_delete_repo_keeps_passphrase_file_when_s3_copy_remains(
-    monkeypatch: pytest.MonkeyPatch,
-    output_handler: CollectingOutputHandler,
-) -> None:
-    repo = _build_repo()
-    passphrase_path = save_passphrase_to_file(repo.name, "secret")
-    orchestrator = _build_delete_orchestrator(
-        monkeypatch, output_handler, repo, offline=False, s3_client=cast(Any, Mock())
-    )
-
-    orchestrator.delete_repo(name=repo.name)
-
-    assert passphrase_path.exists() is True
     assert any(
-        level == "warning" and message.startswith(f"Kept passphrase file {passphrase_path}")
+        level == "warning" and "Failed to delete passphrase file" in message and "read-only file system" in message
         for level, message, _ in output_handler.log_messages
     )
+    assert any(message == f"Deleted repository {repo.name}" for _, message, _ in output_handler.log_messages)
 
 
 def test_delete_repo_dry_run_keeps_passphrase_file(
@@ -1047,7 +1051,7 @@ def test_delete_repo_dry_run_keeps_passphrase_file(
     passphrase_path = save_passphrase_to_file(repo.name, "secret")
     orchestrator = _build_delete_orchestrator(monkeypatch, output_handler, repo, offline=True)
 
-    orchestrator.delete_repo(name=repo.name, dry_run=True)
+    orchestrator.delete_repo(name=repo.name, dry_run=True, delete_passphrase=True)
 
     assert passphrase_path.exists() is True
 

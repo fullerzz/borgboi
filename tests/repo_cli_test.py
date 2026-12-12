@@ -360,6 +360,7 @@ def test_repo_delete_skips_confirmation_for_dry_run(monkeypatch: pytest.MonkeyPa
         dry_run=True,
         delete_from_s3=False,
         passphrase=None,
+        delete_passphrase=False,
     )
     console_print.assert_called_once_with("[bold yellow]Dry run completed - no changes made[/]")
 
@@ -381,8 +382,34 @@ def test_repo_delete_prints_success_message_after_real_delete(monkeypatch: pytes
         dry_run=False,
         delete_from_s3=True,
         passphrase=test_passphrase,
+        delete_passphrase=False,
     )
     console_print.assert_called_once_with("[bold green]Repository deleted successfully[/]")
+
+
+def test_repo_delete_passes_delete_passphrase_and_names_it_in_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
+    orchestrator = SimpleNamespace(delete_repo=Mock())
+    ctx = SimpleNamespace(orchestrator=orchestrator)
+    prompts: list[str] = []
+
+    def confirm(prompt: str) -> bool:
+        prompts.append(prompt)
+        return True
+
+    monkeypatch.setattr(repo_module, "confirm_action", confirm)
+    monkeypatch.setattr("borgboi.cli.repo.console.print", Mock())
+
+    repo_module.repo_delete(name="repo-one", delete_passphrase=True, ctx=cast(Any, ctx))
+
+    assert prompts == ["Are you sure you want to delete this repository and its passphrase file?"]
+    orchestrator.delete_repo.assert_called_once_with(
+        name="repo-one",
+        path=None,
+        dry_run=False,
+        delete_from_s3=False,
+        passphrase=None,
+        delete_passphrase=True,
+    )
 
 
 def test_repo_delete_routes_errors_to_print_error_and_exit(monkeypatch: pytest.MonkeyPatch) -> None:

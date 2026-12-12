@@ -322,6 +322,17 @@ def repo_delete(
         bool,
         Parameter(name="--delete-from-s3", negative="", help="Also delete from S3"),
     ] = False,
+    delete_passphrase: Annotated[
+        bool,
+        Parameter(
+            name="--delete-passphrase",
+            negative="",
+            help=(
+                "Also delete the repository's passphrase file. Any other copy of the repository "
+                "(S3 or rsync) can no longer be opened unless its passphrase is saved elsewhere"
+            ),
+        ),
+    ] = False,
     ctx: ContextArg,
 ) -> None:
     """Delete a Borg repository."""
@@ -331,8 +342,14 @@ def repo_delete(
         repo_path=path,
         dry_run=dry_run,
         delete_from_s3=delete_from_s3,
+        delete_passphrase=delete_passphrase,
     )
-    if not dry_run and not confirm_action("Are you sure you want to delete this repository?"):
+    confirm_prompt = (
+        "Are you sure you want to delete this repository and its passphrase file?"
+        if delete_passphrase
+        else "Are you sure you want to delete this repository?"
+    )
+    if not dry_run and not confirm_action(confirm_prompt):
         logger.info("Repository delete command aborted by user", repo_name=name, repo_path=path)
         console.print("Aborted.")
         return
@@ -344,6 +361,7 @@ def repo_delete(
             dry_run=dry_run,
             delete_from_s3=delete_from_s3,
             passphrase=passphrase,
+            delete_passphrase=delete_passphrase,
         )
         logger.info(
             "Repository delete command completed",

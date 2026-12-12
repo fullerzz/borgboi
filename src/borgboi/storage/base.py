@@ -88,6 +88,21 @@ class RepositoryStorage(ABC):
             StorageError: If deletion fails
         """
 
+    def delete_record(self, repo: BorgBoiRepo) -> None:
+        """Delete the stored record of an already resolved repository.
+
+        Backends whose records are not keyed by name alone override this to
+        delete exactly the record that ``repo`` was loaded from.
+
+        Args:
+            repo: The repository whose record to delete
+
+        Raises:
+            RepositoryNotFoundError: If the repository doesn't exist
+            StorageError: If deletion fails
+        """
+        self.delete(repo.name)
+
     @abstractmethod
     def exists(self, name: str) -> bool:
         """Check if a repository exists.
