@@ -31,7 +31,9 @@ from borgboi.core.output import BaseOutputHandler, DefaultOutputHandler, render_
 from borgboi.core.telemetry import get_tracer, set_span_attributes
 from borgboi.core.validator import Validator
 from borgboi.lib.passphrase import (
+    delete_passphrase_file,
     generate_secure_passphrase,
+    get_passphrase_file_path,
     migrate_repo_passphrase,
     resolve_passphrase,
     save_passphrase_to_file,
@@ -341,6 +343,7 @@ class Orchestrator:
         dry_run: bool = False,
         delete_from_s3: bool = False,
         passphrase: str | None = None,
+        delete_passphrase: bool = False,
     ) -> None:
         """Delete a repository.
 
@@ -350,12 +353,25 @@ class Orchestrator:
             dry_run: If True, only simulate deletion
             delete_from_s3: If True, also delete from S3
             passphrase: Optional passphrase override
+            delete_passphrase: If True, also delete the repository's passphrase file.
+                BorgBoi cannot tell whether another copy of the repository (an S3 copy
+                or an rsync copy) still needs it, so it is kept unless requested.
 
         Raises:
             RepositoryNotFoundError: If repository not found
             ValidationError: If repository is not local
         """
         with tracer.start_as_current_span("orchestrator.delete_repo") as span:
+            if delete_from_s3 and self.s3 is None:
+                # Fail before touching anything. Deleting without S3 would leave the S3 copy
+                # behind, possibly without its passphrase file. Checking before get_repo()
+                # also skips get_repo()'s legacy passphrase migration, which writes files.
+                logger.error("Cannot delete from S3 without an S3 client", repo_name=name, repo_path=path)
+                raise ValidationError(
+                    "Cannot delete from S3: S3 is not available (offline mode or no S3 client configured)",
+                    field="delete_from_s3",
+                )
+
             repo = self.get_repo(name=name, path=path)
             set_span_attributes(
                 span,
@@ -364,6 +380,7 @@ class Orchestrator:
                     "borgboi.repo.path": repo.path,
                     "borgboi.delete.dry_run": dry_run,
                     "borgboi.delete.from_s3": delete_from_s3,
+                    "borgboi.delete.passphrase": delete_passphrase,
                 },
             )
             logger.info(
@@ -372,6 +389,7 @@ class Orchestrator:
                 repo_path=repo.path,
                 dry_run=dry_run,
                 delete_from_s3=delete_from_s3,
+                delete_passphrase=delete_passphrase,
             )
 
             if not self._is_local(repo):
@@ -385,7 +403,7 @@ class Orchestrator:
 
             if not dry_run:
                 logger.debug("Deleting repository from storage", repo_name=repo.name)
-                self.storage.delete(repo.name)
+                self.storage.delete_record(repo)
                 self._delete_excludes_file(repo.name)
             else:
                 logger.debug("Dry run mode: skipping storage deletion", repo_name=repo.name)
@@ -394,6 +412,7 @@ class Orchestrator:
                 self.delete_from_s3(repo, dry_run=dry_run)
 
             if not dry_run:
+                self._handle_passphrase_file(repo.name, delete=delete_passphrase)
                 logger.info("Repository deleted successfully", repo_name=repo.name, repo_path=repo.path)
                 self.output.on_log("info", f"Deleted repository {repo.name}")
 
@@ -1567,6 +1586,42 @@ class Orchestrator:
             excludes_path.unlink()
             logger.info("Deleted excludes file", repo_name=repo_name, excludes_path=str(excludes_path))
             self.output.on_log("info", f"Deleted excludes file for {repo_name}")
+
+    def _handle_passphrase_file(self, repo_name: str, *, delete: bool) -> None:
+        """Delete a deleted repository's passphrase file, or report that it was kept.
+
+        A failure to delete the file is reported as a warning: by this point the
+        repository itself is already gone, so the delete as a whole succeeded.
+
+        Args:
+            repo_name: Repository name
+            delete: Whether the caller asked to delete the passphrase file
+        """
+        passphrase_path = get_passphrase_file_path(repo_name)
+        if not delete:
+            if passphrase_path.exists():
+                logger.info("Kept passphrase file", repo_name=repo_name, passphrase_file=str(passphrase_path))
+                self.output.on_log(
+                    "info",
+                    f"Kept passphrase file {passphrase_path}: delete it once no copy of {repo_name} needs it",
+                )
+            return
+
+        try:
+            deleted_path = delete_passphrase_file(repo_name)
+        except OSError as error:
+            logger.warning(
+                "Failed to delete passphrase file",
+                repo_name=repo_name,
+                passphrase_file=str(passphrase_path),
+                error=str(error),
+            )
+            self.output.on_log("warning", f"Failed to delete passphrase file {passphrase_path}: {error}")
+            return
+
+        if deleted_path is not None:
+            logger.info("Deleted passphrase file", repo_name=repo_name, passphrase_file=str(deleted_path))
+            self.output.on_log("info", f"Deleted passphrase file for {repo_name}")
 
     def _auto_migrate_passphrase(self, repo: BorgBoiRepo) -> BorgBoiRepo:
         """Auto-migrate passphrase to file storage if needed.

@@ -75,6 +75,22 @@ def save_passphrase_to_file(repo_name: str, passphrase: str) -> Path:
     return passphrase_file
 
 
+def delete_passphrase_file(repo_name: str) -> Path | None:
+    """Delete a repository's passphrase file.
+
+    Args:
+        repo_name: Name of the repository
+
+    Returns:
+        Path | None: Path of the deleted file, or None if no file existed
+    """
+    passphrase_file = get_passphrase_file_path(repo_name)
+    if not passphrase_file.exists():
+        return None
+    passphrase_file.unlink()
+    return passphrase_file
+
+
 def load_passphrase_from_file(repo_name: str) -> str | None:
     """Load a passphrase from its file.
 

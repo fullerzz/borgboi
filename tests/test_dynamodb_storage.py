@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -118,6 +119,42 @@ def test_delete_and_exists_round_trip(storage: DynamoDBStorage) -> None:
     storage.delete(repo.name)
 
     assert storage.exists(repo.name) is False
+
+
+def test_delete_local_repo_does_not_read_borg_metadata(
+    storage: DynamoDBStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleting the record must work after Borg has already removed the repository directory."""
+    repo = _make_repo(hostname=socket.gethostname())
+    storage.save(repo)
+
+    def fail_info(*args: object, **kwargs: object) -> None:
+        raise AssertionError("borg info must not run while deleting repository metadata")
+
+    monkeypatch.setattr("borgboi.clients.dynamodb._get_borg_client", lambda: SimpleNamespace(info=fail_info))
+
+    storage.delete(repo.name)
+
+    assert storage.exists(repo.name) is False
+
+
+def test_delete_record_deletes_only_the_resolved_repo_when_names_collide(storage: DynamoDBStorage) -> None:
+    kept = _make_repo(name="shared", path="/repos/a", hostname="host-a")
+    deleted = _make_repo(name="shared", path="/repos/b", hostname="host-b")
+    storage.save(kept)
+    storage.save(deleted)
+
+    storage.delete_record(deleted)
+
+    assert storage.get_by_path(kept.path, hostname=kept.hostname).name == "shared"
+    with pytest.raises(RepositoryNotFoundError):
+        storage.get_by_path(deleted.path, hostname=deleted.hostname)
+
+
+def test_delete_raises_not_found_for_missing_repo(storage: DynamoDBStorage) -> None:
+    with pytest.raises(RepositoryNotFoundError, match="not found"):
+        storage.delete("missing")
 
 
 def test_delete_by_path_raises_when_repo_missing(storage: DynamoDBStorage) -> None:
