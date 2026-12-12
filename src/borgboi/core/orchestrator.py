@@ -362,6 +362,16 @@ class Orchestrator:
             ValidationError: If repository is not local
         """
         with tracer.start_as_current_span("orchestrator.delete_repo") as span:
+            if delete_from_s3 and self.s3 is None:
+                # Fail before touching anything. Deleting without S3 would leave the S3 copy
+                # behind, possibly without its passphrase file. Checking before get_repo()
+                # also skips get_repo()'s legacy passphrase migration, which writes files.
+                logger.error("Cannot delete from S3 without an S3 client", repo_name=name, repo_path=path)
+                raise ValidationError(
+                    "Cannot delete from S3: S3 is not available (offline mode or no S3 client configured)",
+                    field="delete_from_s3",
+                )
+
             repo = self.get_repo(name=name, path=path)
             set_span_attributes(
                 span,
@@ -385,15 +395,6 @@ class Orchestrator:
             if not self._is_local(repo):
                 logger.error("Cannot delete remote repository", repo_name=repo.name, hostname=repo.hostname)
                 raise ValidationError("Repository must be local to delete", field="repository")
-
-            if delete_from_s3 and self.s3 is None:
-                # Fail before deleting anything: otherwise the S3 copy would be left behind,
-                # possibly without the passphrase file that is needed to open it.
-                logger.error("Cannot delete from S3 without an S3 client", repo_name=repo.name)
-                raise ValidationError(
-                    "Cannot delete from S3: S3 is not available (offline mode or no S3 client configured)",
-                    field="delete_from_s3",
-                )
 
             resolved_passphrase = self.resolve_passphrase(repo, passphrase)
             logger.debug("Executing Borg delete", repo_name=repo.name, repo_path=repo.path, dry_run=dry_run)

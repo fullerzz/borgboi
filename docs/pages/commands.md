@@ -120,6 +120,7 @@ Delete a Borg repository.
 
 - Target the repository with `--name/-n` or `--path/-p`
 - Optional: `--dry-run`, `--passphrase`, `--delete-from-s3`, `--delete-passphrase`
+- `--delete-from-s3` needs S3: in offline mode, or with no S3 client, the command fails before deleting anything, even with `--dry-run`
 - Prompts for confirmation unless `--dry-run` is used
 
 The repository's passphrase file in `~/.borgboi/passphrases/` is kept by default, because BorgBoi cannot tell whether another copy of the repository still needs it, such as an S3 copy or a copy made with `bb repo rsync`. Pass `--delete-passphrase` to delete it too, once no copy needs it or its passphrase is saved elsewhere.

@@ -1056,6 +1056,8 @@ def test_delete_repo_rejects_s3_delete_without_s3_client(
     with pytest.raises(ValidationError, match="Cannot delete from S3"):
         orchestrator.delete_repo(name=repo.name, dry_run=dry_run, delete_from_s3=True, delete_passphrase=True)
 
+    # Not even the lookup runs: get_repo() can migrate legacy passphrases, which writes files.
+    cast(Any, orchestrator.storage).get_by_name_or_path.assert_not_called()
     cast(Any, orchestrator.borg).delete.assert_not_called()
     cast(Any, orchestrator.storage).delete_record.assert_not_called()
     assert passphrase_path.exists() is True
